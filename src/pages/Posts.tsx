@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Heart, MessageCircle, Plus, MapPin, ImagePlus, Loader2, X, Send } from "lucide-react";
+import { Heart, MessageCircle, Plus, MapPin, ImagePlus, Loader2, X, Send, Trash2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { z } from "zod";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -8,10 +8,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { canDeletePost } from "@/lib/post-permissions";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -63,6 +74,8 @@ const Posts = () => {
   const [posts, setPosts] = useState<PostRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
+  const [postToDelete, setPostToDelete] = useState<PostRow | null>(null);
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
 
   const loadPosts = async () => {
     setLoading(true);
@@ -191,6 +204,34 @@ const Posts = () => {
     }
   };
 
+  const handleDeletePost = async () => {
+    if (!postToDelete || !user || !canDeletePost(postToDelete.user_id, user.id)) return;
+
+    const post = postToDelete;
+    setDeletingPostId(post.id);
+    const { error } = await supabase
+      .from("posts")
+      .delete()
+      .eq("id", post.id)
+      .eq("user_id", user.id);
+
+    if (error) {
+      toast.error("Could not delete post");
+      setDeletingPostId(null);
+      return;
+    }
+
+    setPosts((prev) => prev.filter((item) => item.id !== post.id));
+    const { error: storageError } = await supabase.storage.from("post-images").remove([post.image_path]);
+    if (storageError) {
+      toast.error("Post deleted, but its photo could not be removed.");
+    } else {
+      toast.success("Post deleted");
+    }
+    setDeletingPostId(null);
+    setPostToDelete(null);
+  };
+
   const handleAddComment = async (post: PostRow) => {
     if (!user) {
       toast.error("Sign in to comment");
@@ -273,6 +314,7 @@ const Posts = () => {
                 post={post}
                 currentUserId={user?.id}
                 onToggleLike={() => handleToggleLike(post)}
+                onRequestDelete={() => setPostToDelete(post)}
                 onChangeComment={(v) =>
                   setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, newComment: v } : p)))
                 }
@@ -287,6 +329,36 @@ const Posts = () => {
           </div>
         )}
       </main>
+
+      <AlertDialog
+        open={Boolean(postToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !deletingPostId) setPostToDelete(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this post?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will remove your post, photo, likes, and comments. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(deletingPostId)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={Boolean(deletingPostId)}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDeletePost();
+              }}
+            >
+              {deletingPostId ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 />}
+              Delete post
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <CreatePostDialog
         open={createOpen}
@@ -308,12 +380,21 @@ interface PostCardProps {
   post: PostRow;
   currentUserId?: string;
   onToggleLike: () => void;
+  onRequestDelete: () => void;
   onChangeComment: (v: string) => void;
   onSubmitComment: () => void;
   onToggleShowAll: () => void;
 }
 
-const PostCard = ({ post, currentUserId, onToggleLike, onChangeComment, onSubmitComment, onToggleShowAll }: PostCardProps) => {
+const PostCard = ({
+  post,
+  currentUserId,
+  onToggleLike,
+  onRequestDelete,
+  onChangeComment,
+  onSubmitComment,
+  onToggleShowAll,
+}: PostCardProps) => {
   const visibleComments = post.showAllComments ? post.comments : post.comments.slice(-2);
   const name = post.profile?.display_name ?? "A planter";
 
@@ -342,6 +423,19 @@ const PostCard = ({ post, currentUserId, onToggleLike, onChangeComment, onSubmit
             )}
           </div>
         </div>
+        {canDeletePost(post.user_id, currentUserId) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onRequestDelete}
+            aria-label="Delete your post"
+            title="Delete your post"
+            className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        )}
       </div>
 
       {/* Image */}
@@ -357,22 +451,33 @@ const PostCard = ({ post, currentUserId, onToggleLike, onChangeComment, onSubmit
       {/* Actions */}
       <div className="p-4">
         <div className="flex items-center gap-4">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={onToggleLike}
+            aria-pressed={post.liked_by_me}
             className={cn(
-              "flex items-center gap-1.5 transition-organic hover:scale-105",
+              "gap-1.5 px-2 transition-organic hover:scale-105",
               post.liked_by_me ? "text-destructive" : "text-foreground",
             )}
-            aria-label={post.liked_by_me ? "Unlike" : "Like"}
+            aria-label={`${post.liked_by_me ? "Unlike" : "Like"} post, ${post.likes_count} likes`}
           >
             <Heart className={cn("h-6 w-6", post.liked_by_me && "fill-current")} />
             <span className="text-sm font-semibold">{post.likes_count}</span>
-          </button>
-          <div className="flex items-center gap-1.5 text-foreground">
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onToggleShowAll}
+            aria-expanded={post.showAllComments}
+            aria-label={`${post.showAllComments ? "Hide" : "View"} ${post.comments_count} comments`}
+            className={cn("gap-1.5 px-2", post.showAllComments ? "text-primary" : "text-foreground")}
+          >
             <MessageCircle className="h-6 w-6" />
             <span className="text-sm font-semibold">{post.comments_count}</span>
-          </div>
+          </Button>
         </div>
 
         {/* Caption */}
@@ -384,16 +489,21 @@ const PostCard = ({ post, currentUserId, onToggleLike, onChangeComment, onSubmit
         )}
 
         {/* Comments */}
-        {post.comments.length > 0 && (
-          <div className="mt-3 space-y-1.5">
+        {(post.comments.length > 0 || post.showAllComments) && (
+          <section aria-label={`Comments on ${name}'s post`} className="mt-3 space-y-1.5">
             {!post.showAllComments && post.comments.length > 2 && (
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 onClick={onToggleShowAll}
-                className="text-sm text-muted-foreground hover:text-foreground transition-organic"
+                className="h-auto px-0 py-0 text-sm font-normal text-muted-foreground transition-organic"
               >
                 View all {post.comments.length} comments
-              </button>
+              </Button>
+            )}
+            {post.showAllComments && post.comments.length === 0 && (
+              <p className="text-sm text-muted-foreground">No comments yet.</p>
             )}
             {visibleComments.map((c) => (
               <p key={c.id} className="text-sm leading-relaxed">
@@ -402,15 +512,17 @@ const PostCard = ({ post, currentUserId, onToggleLike, onChangeComment, onSubmit
               </p>
             ))}
             {post.showAllComments && post.comments.length > 2 && (
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 onClick={onToggleShowAll}
-                className="text-sm text-muted-foreground hover:text-foreground transition-organic"
+                className="h-auto px-0 py-0 text-sm font-normal text-muted-foreground transition-organic"
               >
                 Hide comments
-              </button>
+              </Button>
             )}
-          </div>
+          </section>
         )}
 
         {/* Add comment */}
