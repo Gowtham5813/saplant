@@ -23,6 +23,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { canDeletePost } from "@/lib/post-permissions";
+import { getVisiblePostComments } from "@/lib/post-comments";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -395,7 +396,7 @@ const PostCard = ({
   onSubmitComment,
   onToggleShowAll,
 }: PostCardProps) => {
-  const visibleComments = post.showAllComments ? post.comments : post.comments.slice(-2);
+  const visibleComments = getVisiblePostComments(post.comments, post.showAllComments);
   const name = post.profile?.display_name ?? "A planter";
 
   return (
