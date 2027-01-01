@@ -1,4 +1,7 @@
 {
   "installCommand": "npm install --legacy-peer-deps",
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/~oauth/:path*", "destination": "https://saplant.lovable.app/~oauth/:path*" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
 }
