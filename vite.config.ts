@@ -11,6 +11,11 @@ export default defineConfig(({ mode }) => ({
     hmr: {
       overlay: false,
     },
+    // ponytail: Lovable's OAuth broker lives at a relative /~oauth path that only
+    // exists on the deployed host. Proxy it so Google sign-in works on localhost.
+    proxy: {
+      "/~oauth": { target: "https://saplant.lovable.app", changeOrigin: true },
+    },
   },
   plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),
   resolve: {
